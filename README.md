@@ -10,6 +10,12 @@ A Space Engineers Programmable Block script that helps a wheeled rover keep its 
 
 ![Underside of the 40 wheel test rover](images/rover_underside_40_wheels.png)
 
+## What this is
+
+A Space Engineers rover that gets stuck on steep or rough ground loses grip on most of its wheels, so it can't climb or it slides back. This script works the suspension of every wheel to put the weight back on as many of them as possible. It doesn't drive the rover and doesn't touch speed, power or propulsion. You still steer and set the speed yourself.
+
+> 🚧 **WIP.** Work in progress. The rollover assist and the wheel-type calibration have not been run in a real game yet. Expect changes between versions, and test on a copy of your save first.
+
 ## What it does
 
 - **Shares the weight:** raises, lowers, softens or stiffens each wheel so a few wheels don't do all the work.
