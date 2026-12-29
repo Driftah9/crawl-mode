@@ -1,6 +1,9 @@
-// CRAWL MODE  v0.19.0  (2026-12-29)
+// CRAWL MODE  v0.20.0  (2026-12-29)
 //
 // Changelog (before 0.13.0: see the older versions)
+//   0.20.0 Raised ends give way. Once one touches while driving, it rises and softens,
+//          keeping a light touch, until the next set in is down on that side. Two
+//          raised sets do this in turn. Not while tipping or past maxTilt
 //   0.19.0 Raised ends. Wheel sets at the front or back that sit higher than the rest
 //          (raisedStep, 0.5 m) are held fully down so they touch first, then share the
 //          load. While they hang they no longer count as a dip or a crest, no longer
@@ -154,7 +157,7 @@
 //                 e.g. 5 8LO -1.20; 15 8LO -0.90; 15 7LO -1.00
 //   hangPoint     drop + offset of a hanging wheel (-0.523 = large grid 3x3)
 
-const string VERSION = "0.19.0";
+const string VERSION = "0.20.0";
 const int SETTINGS = 1;          // raise by one, and add a step in UpdateSettings, when a default changes
 const string CFG = "crawl";
 const double AXLE_GAP = 1.0;    // metres; wheels closer than this front-to-back share an axle
@@ -177,6 +180,8 @@ const double SIDE_SLOPE = 8;     // degrees; downhill outriggers stay firm above
 const double BUMPER = 0.5;      // share of a driving wheel's load that a bumper takes
 const float OUTER_SOFT = 5f;     // softest an outrigger may go
 const double RAISED_DOWN = 1;     // m/s; how fast a raised end reaches back down
+const double RAISED_GIVE = 0.5;   // m/s; how fast it rises to let the next set down
+const double RAISED_TOUCH = 0.1;  // sag it keeps while giving way
 const double FAIR = 1.5;         // a set counts once it carries this many average wheels
 const int PATIENCE = 36;         // runs of seeking without a better spread (6 seconds)
 
@@ -793,6 +798,7 @@ void ReadWheels()
         foreach (var w in wheels)
             if (!w.Drive) w.Target *= BUMPER;
     ReadOutriggers();
+    ReadRaised();
 }
 
 // Compares the load on the wheels with the rover's weight.
@@ -1048,7 +1054,7 @@ bool Driven(int axle)
 
 bool Sinking(Wheel w)
 {
-    if (w.Outer) return w.Give && plan == Plan.Drive;
+    if (w.Outer || w.Raised) return w.Give && plan == Plan.Drive;
     int axle;
     if (!Tank() || plan != Plan.Drive || heading == 0 || !axleOf.TryGetValue(w.Id, out axle)) return false;
     int sets = levelAxles.Count, at = levelAxles.IndexOf(axle);
@@ -1137,6 +1143,11 @@ void Drive(float step)
     {
         if (!w.Loaded) continue;
         float h = w.Block.Height;
+        if (w.Raised && w.Give)
+        {
+            if (level && CanSink(w) && h < Top(w) && Sag(w.Block) > RAISED_TOUCH * w.Scale) w.Block.Height = Math.Min(Top(w), h + (float)(RAISED_GIVE / 6 * w.Scale));
+            continue;
+        }
         if ((w.Load > w.Target * 1.15 || Sinking(w)) && level && CanSink(w) && h < Top(w)) h = Math.Min(Top(w), h + (float)(step * w.Scale));
         else if (h > Top(w) || (w.Load < w.Target * 0.85 && h > Rest(w) && !Sinking(w))) h = Math.Max(Rest(w), h - (float)(step * w.Scale));
         if (h != w.Block.Height) w.Block.Height = h;
@@ -1590,6 +1601,7 @@ void ReadOutriggers()
     foreach (var w in wheels)
     {
         w.Outer = outer.Contains(w.Id);
+        if (!w.Outer && w.Raised) continue;    // see ReadRaised
         if (!w.Outer || !w.Ready) { w.Give = false; continue; }
         int inside = 0, down = 0;
         foreach (var o in wheels)
@@ -1602,6 +1614,27 @@ void ReadOutriggers()
         if (inside == 0 || downhill || tipping || margin < TipLimit() * 2) w.Give = false;
         else if (down < inside * GIVE_ON) w.Give = true;
         else if (down >= inside * GIVE_OFF) w.Give = false;
+    }
+}
+
+// A raised end that touches gives way until the next set in is down on its side.
+void ReadRaised()
+{
+    if (raised.Count == 0) return;
+    foreach (var w in wheels)
+    {
+        int axle, other;
+        if (!w.Raised) continue;
+        if (!w.Ready || !w.Loaded || tipping || margin < TipLimit() * 2 || !axleOf.TryGetValue(w.Id, out axle)) { w.Give = false; continue; }
+        int next = mainAxles[mainAxles.IndexOf(axle) + (axle < levelAxles[0] ? 1 : -1)], count = 0, down = 0;
+        foreach (var o in wheels)
+        {
+            if (!o.Ready || outer.Contains(o.Id) || (o.X - middleX) * (w.X - middleX) < 0 || !axleOf.TryGetValue(o.Id, out other) || other != next) continue;
+            count++;
+            if (o.Loaded) down++;
+        }
+        if (count == 0 || down >= count * GIVE_OFF) w.Give = false;
+        else if (down < count * GIVE_ON) w.Give = true;
     }
 }
 

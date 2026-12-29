@@ -2,6 +2,10 @@
 
 Newest first. The script header keeps only the recent entries.
 
+## 0.20.0
+
+Raised ends give way. Once a raised end wheel touches while driving, it rises and softens, keeping a light touch, until the next set in is down on that side. Two raised sets do this in turn. Not while tipping or past `maxTilt`. Not run in game yet
+
 ## 0.19.0
 
 Raised ends. Wheel sets at the front or back that sit higher than the rest (`raisedStep`, 0.5 m) are held fully down so they touch first, then share the load. While they hang they no longer count as a dip or a crest, no longer hold up the tank sequence, and no longer turn off belly detection. `raisedStep=0` turns it off. Rovers with level wheels work as in 0.18.0. Not run in game yet

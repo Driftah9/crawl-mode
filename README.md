@@ -4,7 +4,7 @@
 
 A Space Engineers Programmable Block script that helps a wheeled rover keep its grip on rough ground. While it is on, it keeps adjusting the **height** and **strength** of every wheel suspension so that as many wheels as possible carry weight. Turn it off and every wheel eases back to the settings it had before.
 
-- **Script:** [`crawl_mode.cs`](crawl_mode.cs) (current: v0.19.0)
+- **Script:** [`crawl_mode.cs`](crawl_mode.cs) (current: v0.20.0)
 - **Changes:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Mods required:** none
 
@@ -63,7 +63,7 @@ Settings are in the block's Custom Data under `[crawl]` and are read on each `cr
 | `maxStrength` / `minStrength` | 40 / 8 | Range the strength is kept in |
 | `maxTilt` | 30 | Stops raising wheels past this tilt, degrees. Slope and side lean count together |
 | `rollAssist` | true | Gyros catch a sideways rollover |
-| `raisedStep` | 0.5 | End wheel sets sitting this many metres higher than the rest are held fully down to touch first. 0 turns it off |
+| `raisedStep` | 0.5 | End wheel sets sitting this many metres higher than the rest are held fully down to touch first, then give way so the next set can touch. 0 turns it off |
 | `returnSeconds` | 6 | How long the wheels take to go back to normal |
 
 The full list is in the comments at the top of the script. `speedLimitKmh`, `testSpeedKmh` and `slowestKmh` are left over from older versions and have no effect.
@@ -71,7 +71,7 @@ The full list is in the comments at the top of the script. `speedLimitKmh`, `tes
 ## Status
 
 - **Driven in game:** versions up to v0.17.0, on one large grid rover with 3x3 wheels (32 wheels at first, now 40).
-- **Not yet run in game:** the rollover assist (v0.18.0) and raised end wheels (v0.19.0), which have only been simulated.
+- **Not yet run in game:** the rollover assist (v0.18.0) and raised end wheels (v0.19.0, v0.20.0), which have only been simulated.
 - **Not yet confirmed in game:** `calibrate`, and other or mixed wheel sizes.
 
 **Known limits**
