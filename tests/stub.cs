@@ -182,4 +182,25 @@ foreach(var x in gs)x.IsWorking=false;Go(40,8,false,true,3);A(Back(),"gyros off:
 Base.M.CustomData=Base.M.CustomData.Replace("rollAssist=true","rollAssist=false");p=New();Go(35,0,true,true,6);Go(40,8,false,true,3);A(Back(),"rollAssist=false: off");p.Main("crawl off",t);Go(35,0,true,true,60);
 Base.M.CustomData=Base.M.CustomData.Replace("rollAssist=false","rollAssist=true");Go(0,0,true,true,1);p=New();Go(-35,0,true,true,12);Go(-40,-8,true,false,1);A(Act()!=null&&Act().Roll>.08f,"rolling to the left is caught too");Go(-35,0,true,true,3);p.Main("crawl off",t);Go(0,0,true,true,60);
 cc.WorldMatrix=new MatrixD();cc.av=new Vector3D();cc.grav=g0;for(int i=0;i<live.Count;i++)live[i].pos=p0[i];Base.G.b.RemoveAll(x=>x is IMyGyro);}
+{// v0.19.0: raised ends. 10 sets of 4; the first two and last two are 2x2 and sit higher.
+var F=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.Instance;
+var keepB=Base.G.b;Base.St="";Base.M=new PB();var R=new List<IMyMotorSuspension>();double[] up={2.5,1.25,0,0,0,0,0,0,1.25,2.5};
+for(int a=0;a<10;a++)for(int k=0;k<4;k++){var w=new IMyMotorSuspension{EntityId=2000+a*4+k,CustomName="R",Height=up[a]>0?-0.9f:-1.5f,Strength=20,pos=new Vector3D(new[]{-15,-10,10,15}[k],up[a],a*8+(a>4?9:5))};if(up[a]>0)w.BlockDefinition=new DefId{SubtypeId="OffroadSuspension2x2"};w.p["Speed Limit"]=100;R.Add(w);}
+var cab=new IMyShipController{IsMainCockpit=true};Base.G.b=new List<IMyTerminalBlock>();Base.G.b.Add(cab);Base.G.b.AddRange(R);
+Action<int[]> Touch=on=>{for(int i=0;i<R.Count;i++){var w=R[i];w.Top.pos=new Vector3D(w.pos.X,w.pos.Y-(-.523-w.Height-(on.Contains(i/4+1)?.3:0)),w.pos.Z);}};
+Func<Program,string,object> Q=(q,n)=>typeof(Program).GetField(n,F).GetValue(q);Action<Program,int[],int> Roll2=(q,on,n)=>{for(int i=0;i<n;i++){Touch(on);q.Main("",UpdateType.Update10);}};
+int[] lev={3,4,5,6,7,8};Touch(lev);string baseCd="[crawl]\nreturnSeconds=2\n[wheeltypes]\nOffroadSuspension2x2+RealWheel=-0.5230 0\n";
+Base.M.CustomData=baseCd;p=new Program();A(Base.M.s.t.Contains("Raised sets: 2 front, 2 back"),"raised ends found from their height");
+cab.speed=0;p.Main("crawl on",t);cab.speed=3;cab.MoveIndicator=new Vector3{Z=-1};Roll2(p,lev,30);
+A(!(bool)Q(p,"inDip")&&!(bool)Q(p,"few")&&!(bool)Q(p,"crest"),"raised ends hanging on the flat: no dip, no crest");
+A(R.Where((w,i)=>up[i/4]>0).All(w=>w.Height==-1.5f),"raised ends are pushed fully down, past their saved height");
+A((bool)Q(p,"loadKnown"),"unknown 2x2 in the air: belly detection stays on");
+Roll2(p,new[]{4,5,6,7,8},30);A(!(bool)Q(p,"inDip")&&!(bool)Q(p,"crest"),"front light on a climb: not a dip, not a crest");
+Roll2(p,new[]{5,6},12);A((bool)Q(p,"crest"),"both level ends hanging is still a crest");Roll2(p,lev,30);
+Roll2(p,new[]{1,3,4,5,6,7,8},6);A(!(bool)Q(p,"loadKnown"),"unknown 2x2 touching: belly detection pauses");
+foreach(var w in R.Take(4))w.Height=0;Roll2(p,lev,12);A(R.Take(4).All(w=>w.Height==-1.5f),"a raised end that loses the ground reaches back down within 2 s");
+cab.speed=0;cab.MoveIndicator=new Vector3();p.Main("crawl off",t);Roll2(p,lev,40);A(R.Select((w,i)=>w.Height==(up[i/4]>0?-0.9f:-1.5f)&&w.Strength==20).All(x=>x),"crawl off puts raised ends back to their saved height");
+Base.St="";Base.M.CustomData=baseCd.Replace("returnSeconds=2","returnSeconds=2\nraisedStep=0");p=new Program();A(!Base.M.s.t.Contains("Raised sets"),"raisedStep=0 turns it off");
+Base.St="";Base.M.CustomData=baseCd;for(int i=0;i<R.Count;i++)R[i].pos=new Vector3D(R[i].pos.X,0,R[i].pos.Z);Touch(lev);p=new Program();A(!Base.M.s.t.Contains("Raised sets"),"level rover: no raised ends");
+Base.G.b=keepB;}
 }}

@@ -1,6 +1,10 @@
-// CRAWL MODE  v0.18.0  (2026-12-28)
+// CRAWL MODE  v0.19.0  (2026-12-29)
 //
 // Changelog (before 0.13.0: see the older versions)
+//   0.19.0 Raised ends. Wheel sets at the front or back that sit higher than the rest
+//          (raisedStep, 0.5 m) are held fully down so they touch first, then share the
+//          load. While they hang they no longer count as a dip or a crest, no longer
+//          hold up the tank sequence, and no longer turn off belly detection
 //   0.18.0 Roll assist, while crawl is on. When the rover rolls sideways and every wheel
 //          on the rising side is off the ground, the gyros push it back to the angle the
 //          ground had, then let go. Off: rollAssist=false. Wheels work as in 0.17.0
@@ -140,6 +144,8 @@
 //   moveRate      how fast offsets change, metres per second
 //   maxTilt       stop raising wheels past this tilt (slope and lean together), degrees
 //   rollAssist    true = gyros catch a sideways rollover while crawl is on
+//   raisedStep    end sets sitting this much higher than the level wheels are "raised
+//                 ends", metres. 0 = treat every set alike
 //   logChange     smallest sag change worth logging, metres
 //   testSeconds   how long "go" runs crawl for
 //   testSpeedKmh  speed limit during "go"
@@ -148,7 +154,7 @@
 //                 e.g. 5 8LO -1.20; 15 8LO -0.90; 15 7LO -1.00
 //   hangPoint     drop + offset of a hanging wheel (-0.523 = large grid 3x3)
 
-const string VERSION = "0.18.0";
+const string VERSION = "0.19.0";
 const int SETTINGS = 1;          // raise by one, and add a step in UpdateSettings, when a default changes
 const string CFG = "crawl";
 const double AXLE_GAP = 1.0;    // metres; wheels closer than this front-to-back share an axle
@@ -170,6 +176,7 @@ const double GIVE_OFF = 0.9;     // and this ends it
 const double SIDE_SLOPE = 8;     // degrees; downhill outriggers stay firm above this
 const double BUMPER = 0.5;      // share of a driving wheel's load that a bumper takes
 const float OUTER_SOFT = 5f;     // softest an outrigger may go
+const double RAISED_DOWN = 1;     // m/s; how fast a raised end reaches back down
 const double FAIR = 1.5;         // a set counts once it carries this many average wheels
 const int PATIENCE = 36;         // runs of seeking without a better spread (6 seconds)
 
@@ -192,6 +199,7 @@ class Wheel
     public bool Drive = true;                  // false = bumper
     public float Min = -1.5f;                 // lowest offset this suspension allows
     public double Scale = 1, K = 1;           // height range and load factor against large 3x3
+    public bool Raised, Known = true;         // on a raised end; its load factor is known
     public bool Outer, Give;                  // outrigger; letting the wheels inside it down
     public double X, Z, Target;               // side and back position; wanted load
     public double Load { get { return Loaded ? Sag * Block.Strength * Block.Strength * K : 0; } }
@@ -210,7 +218,7 @@ int massAge = 0, bellyRuns = 0;
 readonly Dictionary<string, string> types = new Dictionary<string, string>();    // measured wheel types
 readonly List<IMyMotorSuspension> probes = new List<IMyMotorSuspension>();       // waiting to be calibrated
 int calTick = 0;
-bool loadKnown = true;    // false: a wheel type has no load factor, so no belly detection
+bool loadKnown = true;    // false: a loaded wheel has no load factor, so no belly detection
 float calSaved = 0;
 double calFirst = 0;
 string calResult = "";
@@ -223,6 +231,8 @@ bool few = false, crest = false, stiffened = false;
 readonly Dictionary<long, int> axleOf = new Dictionary<long, int>();
 readonly HashSet<long> outer = new HashSet<long>();
 readonly List<int> mainAxles = new List<int>();    // axles that are not just outriggers
+readonly List<int> levelAxles = new List<int>();   // mainAxles without the raised ends
+readonly HashSet<int> raised = new HashSet<int>();
 double halfWidth = 15;
 double reachBack = 0, middleX = 0;                 // how far fore and aft an outrigger looks; centre line
 int gapAxle = 0;    // the longest stretch without wheels is behind this axle
@@ -235,6 +245,7 @@ float cfgSpeed = 20f;
 float cfgReturn = 6f;
 bool cfgBalance = true;
 bool cfgRoll = true;
+float cfgRaised = 0.5f;
 float cfgMaxRaise = 0.6f;
 float cfgCrest = 0.2f;
 float cfgTip = 2f;
@@ -444,7 +455,7 @@ void CrawlOn()
 
     BuildRows();
     StartBalance();
-    note = WheelChange() + ". Saved height " + wheels.Min(w => w.Height).ToString("0.00") + " to " + wheels.Max(w => w.Height).ToString("0.00");
+    note = WheelChange() + RaisedNote() + ". Saved height " + wheels.Min(w => w.Height).ToString("0.00") + " to " + wheels.Max(w => w.Height).ToString("0.00");
 }
 
 void CrawlOff()
@@ -623,7 +634,6 @@ void StartBalance()
 {
     groundKnown = false;
     FindGyros();
-    loadKnown = true;
     foreach (var w in wheels)
     {
         w.Ready = false;
@@ -633,7 +643,7 @@ void StartBalance()
         w.Scale = (MaxHeight(w.Block) - w.Min) / 2.8;
         w.K = LoadFactor(w.Block);
         double h, k;
-        if (!Standard(w.Block) && !(TypeData(w.Block, out h, out k) && k > 0)) loadKnown = false;
+        w.Known = Standard(w.Block) || TypeData(w.Block, out h, out k) && k > 0;
     }
     few = crest = tipping = inDip = false;
     dipRuns = 0;
@@ -692,8 +702,8 @@ void StepCrawl()
 
     // A hanging wheel reaches down for the ground.
     foreach (var w in wheels)
-        if (w.Ready && !w.Loaded && w.Block.Height > Lowest(w))
-            w.Block.Height = Math.Max(Lowest(w), w.Block.Height - (float)(step * w.Scale) * (plan == Plan.Drive ? 3 : 1));
+        if (w.Ready && (!w.Loaded || w.Raised && Sag(w.Block) < UNLOADED * w.Scale) && w.Block.Height > Lowest(w))
+            w.Block.Height = Math.Max(Lowest(w), w.Block.Height - (float)((w.Raised ? RAISED_DOWN / 6 : step * (plan == Plan.Drive ? 3 : 1)) * w.Scale));
 
     if (plan == Plan.Drive) { Drive(step * 2); return; }
     if (Tilt() > STEEP) return;    // parked on a steep slope: moving wheels could let it slide
@@ -705,6 +715,7 @@ void StepCrawl()
 void ReadWheels()
 {
     loadedCount = readyCount = 0;
+    loadKnown = true;
     double total = 0, squares = 0, driven = 0;
     bool front = false, rear = false, middle = false;
     halfWidth = 0;
@@ -727,19 +738,22 @@ void ReadWheels()
         w.Ready = true;
         if (w.Sag > LOADED * w.Scale) w.Loaded = true;
         else if (w.Sag < UNLOADED * w.Scale) w.Loaded = false;
-        readyCount++;
+        int axle;
+        bool placed = axleOf.TryGetValue(w.Id, out axle);
+        w.Raised = placed && raised.Contains(axle) && !outer.Contains(w.Id);
+        if (!Idle(w)) readyCount++;    // a raised end in the air is normal
         if (!w.Loaded) continue;
+        if (!w.Known) loadKnown = false;
 
         loadedCount++;
         total += w.Load;
         if (w.Drive) { driven += w.Load; squares += w.Load * w.Load; }
-        int axle;
-        if (!axleOf.TryGetValue(w.Id, out axle)) continue;
+        if (!placed) continue;
         axleLoad[axle] += w.Load;
-        if (mainAxles.Count > 0 && !outer.Contains(w.Id))
+        if (levelAxles.Count > 0 && !outer.Contains(w.Id))
         {
-            if (axle == mainAxles[0]) front = true;
-            else if (axle == mainAxles[mainAxles.Count - 1]) rear = true;
+            if (axle <= levelAxles[0]) front = true;
+            else if (axle >= levelAxles[levelAxles.Count - 1]) rear = true;
         }
         if (axle == gapAxle || axle == gapAxle + 1) middle = true;
     }
@@ -751,7 +765,7 @@ void ReadWheels()
     ReadBelly(total);
     averageLoad = loadedCount > 0 ? total / loadedCount : 0;
     int empty = 0;
-    foreach (int a in mainAxles) if (a < axleLoad.Length && axleLoad[a] <= 0) empty++;
+    foreach (int a in levelAxles) if (a < axleLoad.Length && axleLoad[a] <= 0) empty++;
     dipRuns = empty >= SETS_LOST ? dipRuns + 1 : 0;
     if (dipRuns >= DIP_RUNS) inDip = true;
     else if (empty == 0 && loadedCount >= readyCount * DIP_DONE) inDip = false;
@@ -763,7 +777,7 @@ void ReadWheels()
 
     // The best spread these wheels could reach with the weight where it is.
     pool.Clear();
-    foreach (var w in wheels) if (w.Ready) pool.Add(w);
+    foreach (var w in wheels) if (w.Ready && !Idle(w)) pool.Add(w);
     SetTargets(total);
     double sum = 0, sq = 0;
     foreach (var w in pool) { sum += w.Target; sq += w.Target * w.Target; }
@@ -1037,12 +1051,12 @@ bool Sinking(Wheel w)
     if (w.Outer) return w.Give && plan == Plan.Drive;
     int axle;
     if (!Tank() || plan != Plan.Drive || heading == 0 || !axleOf.TryGetValue(w.Id, out axle)) return false;
-    int sets = mainAxles.Count, at = mainAxles.IndexOf(axle);
+    int sets = levelAxles.Count, at = levelAxles.IndexOf(axle);
     if (at < 0) return false;
     int first = heading > 0 ? 0 : sets - 1, place = (at - first) * heading;
     if (place < 0 || place >= sets / 2) return false;    // leading half only
     for (int i = 0; i <= place; i++)
-        if (Driven(mainAxles[first + i * heading]) && axleLoad[mainAxles[first + i * heading]] < FAIR * averageLoad) return false;    // this set is still reaching
+        if (Driven(levelAxles[first + i * heading]) && axleLoad[levelAxles[first + i * heading]] < FAIR * averageLoad) return false;    // this set is still reaching
     return true;
 }
 
@@ -1124,7 +1138,7 @@ void Drive(float step)
         if (!w.Loaded) continue;
         float h = w.Block.Height;
         if ((w.Load > w.Target * 1.15 || Sinking(w)) && level && CanSink(w) && h < Top(w)) h = Math.Min(Top(w), h + (float)(step * w.Scale));
-        else if (h > Top(w) || (w.Load < w.Target * 0.85 && h > w.Height && !Sinking(w))) h = Math.Max(w.Height, h - (float)(step * w.Scale));
+        else if (h > Top(w) || (w.Load < w.Target * 0.85 && h > Rest(w) && !Sinking(w))) h = Math.Max(Rest(w), h - (float)(step * w.Scale));
         if (h != w.Block.Height) w.Block.Height = h;
         spare = Math.Min(spare, h - w.Height);
     }
@@ -1133,6 +1147,11 @@ void Drive(float step)
         foreach (var w in wheels)
             if (w.Loaded) w.Block.Height -= Math.Min(spare, (float)(step * w.Scale) * 0.5f);
 }
+
+// Where a wheel goes when it carries too little: its saved offset, or fully down on a raised end.
+float Rest(Wheel w) { return w.Raised ? Lowest(w) : w.Height; }
+
+bool Idle(Wheel w) { return w.Raised && !w.Loaded; }
 
 float Lowest(Wheel w) { return Math.Min(w.Height, Math.Max(cfgLowest, w.Min)); }
 
@@ -1249,7 +1268,7 @@ string Inventory()
     if (rows.Count == 0) return "";
     int driving = rows.Count(b => Drives(b));
     string text = string.Join(", ", rows.GroupBy(b => SizeOf(b)).OrderBy(g => g.Key).Select(g => g.Key + ": " + g.Count()))
-        + "; " + driving + " drive, " + (rows.Count - driving) + " bumpers";
+        + "; " + driving + " drive, " + (rows.Count - driving) + " bumpers" + RaisedNote();
     var need = rows.Where(b => b.Top != null && !Measured(b)).Select(b => SizeOf(b)).Distinct().ToList();
     return need.Count == 0 ? text : text + "\nPark and run calibrate for: " + string.Join(", ", need);
 }
@@ -1336,17 +1355,19 @@ string LoadCalibrate()
     double known = 0, unknown = 0;
     string type = null;
     double hang = 0;
+    bool air = false;
     foreach (var b in rows)
     {
         if (b.Top == null || !Measured(b)) return "load not set (unmeasured wheels)";
         double h, k;
         bool has = TypeData(b, out h, out k);
         double raw = Math.Max(0, Sag(b)) * b.Strength * b.Strength;
+        if (!Standard(b) && k <= 0 && Sag(b) < LOADED) { air = true; continue; }    // hanging: carries nothing
         if (Standard(b) || k > 0) known += raw * (has && k > 0 ? k : 1);
         else if (type == null || type == TypeKey(b)) { type = TypeKey(b); hang = h; unknown += raw; }
         else return "load not set (two new types; measure one on its own rover)";
     }
-    if (type == null) return "";
+    if (type == null) return air ? "load not set for hanging wheels (fine: belly detection pauses only while they touch)" : "";
     double factor = unknown > 0 ? (weight - known) / unknown : 0;
     if (Tilt() > 5 || factor <= 0) return "load not set (needs flat ground, belly clear)";
     SaveType(type, hang, factor);
@@ -1484,6 +1505,45 @@ void LabelRows()
     rows.AddRange(sorted);
     middleX = centre;
     FindOutriggers(fwd, right);
+    FindRaised();
+}
+
+// Sets at either end that can't reach as low as the level wheels (the middle value).
+void FindRaised()
+{
+    raised.Clear();
+    levelAxles.Clear();
+    levelAxles.AddRange(mainAxles);
+    if (cfgRaised <= 0 || mainAxles.Count < 3) return;
+    var low = new Dictionary<int, double>();
+    foreach (int a in mainAxles)
+    {
+        double most = double.MinValue;
+        foreach (var b in rows)
+            if (axleOf[b.EntityId] == a && !outer.Contains(b.EntityId) && GridTerminalSystem.CanAccess(b) && b.Top != null) most = Math.Max(most, Reach(b));
+        low[a] = most > double.MinValue ? most : double.MaxValue;    // no wheels fitted: not a raised end
+    }
+    double level = low.Values.OrderBy(v => v).ElementAt(low.Count / 2) - cfgRaised;
+    while (levelAxles.Count > 2 && low[levelAxles[0]] < level) { raised.Add(levelAxles[0]); levelAxles.RemoveAt(0); }
+    while (levelAxles.Count > 2 && low[levelAxles[levelAxles.Count - 1]] < level) { raised.Add(levelAxles[levelAxles.Count - 1]); levelAxles.RemoveAt(levelAxles.Count - 1); }
+    if (raised.Count == 0) return;
+
+    // The middle is the longest gap between level sets.
+    double longest = 0, back = 0;
+    foreach (var b in rows)
+    {
+        int a = axleOf[b.EntityId];
+        double z = -Along(b, controller.WorldMatrix.Forward);
+        if (a > levelAxles[0] && a <= levelAxles[levelAxles.Count - 1] && z - back > longest) { longest = z - back; gapAxle = a - 1; }
+        back = z;
+    }
+}
+
+string RaisedNote()
+{
+    if (raised.Count == 0) return "";
+    int front = raised.Count(a => a < levelAxles[0]);
+    return ". Raised sets: " + front + " front, " + (raised.Count - front) + " back";
 }
 
 // An outrigger sits well outside the usual row width and has a wheel inside it.
@@ -1534,7 +1594,7 @@ void ReadOutriggers()
         int inside = 0, down = 0;
         foreach (var o in wheels)
         {
-            if (!o.Ready || outer.Contains(o.Id) || (o.X - middleX) * (w.X - middleX) <= 0 || Math.Abs(o.Z - w.Z) > reachBack) continue;
+            if (!o.Ready || Idle(o) || outer.Contains(o.Id) || (o.X - middleX) * (w.X - middleX) <= 0 || Math.Abs(o.Z - w.Z) > reachBack) continue;
             inside++;
             if (o.Loaded) down++;
         }
@@ -2132,6 +2192,7 @@ void ReadConfig()
     cfgLowest = ini.Get(CFG, "lowestOffset").ToSingle(cfgLowest);
     cfgRate = Math.Max(0.01f, ini.Get(CFG, "moveRate").ToSingle(cfgRate));
     cfgRoll = ini.Get(CFG, "rollAssist").ToBoolean(cfgRoll);
+    cfgRaised = Math.Max(0f, ini.Get(CFG, "raisedStep").ToSingle(cfgRaised));
     cfgMaxTilt = ini.Get(CFG, "maxTilt").ToSingle(cfgMaxTilt);
     cfgHang = ini.Get(CFG, "hangPoint").ToSingle(cfgHang);
     cfgLogChange = Math.Max(0.001f, ini.Get(CFG, "logChange").ToSingle(cfgLogChange));
@@ -2163,6 +2224,7 @@ void ReadConfig()
     added += Fill("moveRate", cfgRate);
     added += Fill("maxTilt", cfgMaxTilt);
     added += Fill("rollAssist", cfgRoll);
+    added += Fill("raisedStep", cfgRaised);
     added += Fill("hangPoint", cfgHang);
     added += Fill("logChange", cfgLogChange);
     added += Fill("testSeconds", cfgGoSeconds);
