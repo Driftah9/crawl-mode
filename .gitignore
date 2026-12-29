@@ -1,0 +1,13 @@
+tmp/
+build/
+*.bak
+__pycache__/
+
+# Internal dev files (kept locally, not published)
+AGENTS.md
+CLAUDE.md
+versions/
+logs/
+images/idea_*
+tests/sim_*
+tools/pull_log.py
